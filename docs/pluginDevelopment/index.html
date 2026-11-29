@@ -402,6 +402,67 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#priorityenforcingdispatcher" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        PriorityEnforcingDispatcher
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="PriorityEnforcingDispatcher">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#the-problem" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The problem
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#the-solution" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The solution
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#architecture" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Architecture
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#key-implementation-details" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Key implementation details
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#manual-queue-ordering" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -554,6 +615,67 @@
       
     </span>
   </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#priorityenforcingdispatcher" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        PriorityEnforcingDispatcher
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="PriorityEnforcingDispatcher">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#the-problem" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The problem
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#the-solution" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The solution
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#architecture" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Architecture
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#key-implementation-details" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Key implementation details
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
   
 </li>
       
@@ -756,6 +878,53 @@ class implementation.</p>
 of <code>QueueSorter</code>, which can be effectively stacked when multiple queue
 sorting plugins are installed, as well as default behavior -- see the
 <code>originalQueueSorter</code> in this plugin's implementation.</p>
+<h2 id="priorityenforcingdispatcher">PriorityEnforcingDispatcher</h2>
+<h3 id="the-problem">The problem</h3>
+<p>Jenkins Queue's <code>maintain()</code> method processes blocked items one by one.
+When a blocked item's constraint clears (<code>causeOfBlockage</code> becomes null),
+it is <strong>immediately added to the buildables list</strong> -- regardless of its
+priority relative to other still-blocked items. This means a lower-priority
+item can start building before a higher-priority item even becomes unblocked.</p>
+<p><strong>Example scenario:</strong>
+- Item A (older, higher priority per arrow moves) is still blocked
+- Item B (newer, lower priority) becomes unblocked
+- B enters buildables alone and starts building, while A is still blocked
+- <code>sortBuildableItems()</code> has nothing to sort B against -- A is still blocked</p>
+<h3 id="the-solution">The solution</h3>
+<p>The <code>PriorityEnforcingDispatcher</code> class is a <code>QueueTaskDispatcher</code> extension
+(registered with <code>ordinal = Double.MAX_VALUE</code> to run last) which intercepts
+the blocked-to-buildable transition via <code>canRun(Queue.Item)</code>.</p>
+<p>When an item is about to become buildable, it checks all currently blocked items.
+If any blocked item has higher priority according to <code>SimpleQueueComparator</code>, the
+item is held back with the message: <em>"Waiting for higher-priority items to become
+buildable"</em>.</p>
+<p>The priority check uses <code>SimpleQueueComparator</code>, which respects:
+1. <strong>Explicit user desires</strong> -- arrow-based moves (move up, move down, fast
+   move to top/bottom)
+2. <strong>Timestamp fallback</strong> -- when no explicit desires exist, older items (earlier
+   <code>buildableStartMilliseconds</code> values) have higher priority (FIFO behavior)</p>
+<h3 id="architecture">Architecture</h3>
+<pre><code>Queue.maintain()
+  +-&gt; processes blocked items
+       +-&gt; causeOfBlockage == null?
+            +-&gt; QueueTaskDispatcher.canRun() chain
+                 +-&gt; ... other dispatchers ...
+                 +-&gt; PriorityEnforcingDispatcher.canRun()  (ordinal = MAX_VALUE)
+                      +-&gt; checks all blocked items via SimpleQueueComparator
+                           +-&gt; higher-priority blocked item found? -&gt; hold back
+                           +-&gt; no higher-priority blocked item? -&gt; allow to run
+</code></pre>
+<h3 id="key-implementation-details">Key implementation details</h3>
+<ul>
+<li><code>Queue.getBlockedItems()</code> is protected, so the dispatcher uses <code>queue.getItems()</code>
+  with <code>isBlocked()</code> filtering to find blocked items.</li>
+<li>The comparator is transitive (A &gt; B, B &gt; C implies A &gt; C), so circular blocking
+  cannot occur -- no deadlock risk.</li>
+<li>Performance: for each item, it iterates through all queue items. For typical
+  small queues, this is negligible.</li>
+<li><code>WaitingItem</code> (items in quiet period) is not affected -- only the
+  <code>NotWaitingItem</code> sub-family (<code>BlockedItem</code> and <code>BuildableItem</code>) is checked.</li>
+</ul>
 <h2 id="manual-queue-ordering">Manual queue ordering</h2>
 <p>The previously registered sorter establishes the automatic order, usually by queue
 entry timestamps. Manual moves record desires for the items they move past. These

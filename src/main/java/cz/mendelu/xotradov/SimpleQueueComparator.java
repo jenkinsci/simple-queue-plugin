@@ -79,11 +79,8 @@ public class SimpleQueueComparator implements Comparator<Queue.Item> {
      *         AND that list contains {@code longB}; {@code false} otherwise
      */
     private boolean isFirstItemOverSecond(long longA, long longB) {
-        if (moveDesires.get(longA) != null) {
-            return moveDesires.get(longA).contains(longB);
-        } else {
-            return false;
-        }
+        List<Long> after = moveDesires.get(longA);
+        return (after != null && after.contains(longB));
     }
 
     /**
@@ -119,11 +116,77 @@ public class SimpleQueueComparator implements Comparator<Queue.Item> {
         }
     }
 
+    /**
+     * Forget both that queue item {@code id} expressed any {@link #moveDesires}
+     * to have higher priority than other items, and that other items expressed
+     * any priority over this item.<br/>
+     *
+     * Use when an item leaves the queue (is promoted to a build or canceled).
+     *
+     * @param id    ID of {@link Queue.Item} to be forgotten
+     *
+     * @see #removeDesireOfKey
+     * @see #removeStaleReferences
+     * @see SimpleQueueListener#onLeft
+     */
+    public void removeDesiresForKey(long id) {
+        // Technically, these two sides of forgetting are different,
+        // and we may find use-cases for doing only one action - so
+        // the logic is not collapsed into a single method right away.
+        removeDesireOfKey(id);
+        removeStaleReferences(id);
+    }
+
+    /**
+     * Forget that queue item {@code id} expressed any {@link #moveDesires}
+     * to have higher priority than other items.
+     *
+     * @param id    ID of {@link Queue.Item} to be forgotten
+     *
+     * @see #removeStaleReferences
+     * @see SimpleQueueListener#onLeft
+     */
     @VisibleForTesting
     public void removeDesireOfKey(long id) {
         moveDesires.remove(id);
     }
 
+    /**
+     * Removes all references to the given item ID from the value lists of
+     * every desire entry (when some other items desire higher priority
+     * than this item {@code id}).<br/>
+     *
+     * This cleans up stale references left behind when a queue item departs
+     * (promoted to a build or canceled).  Entries whose value list becomes
+     * empty after such removal are also removed to keep the map compact.
+     *
+     * @param id    ID of {@link Queue.Item} to be forgotten
+     *
+     * @see #removeDesireOfKey
+     * @see SimpleQueueListener#onLeft
+     */
+    @VisibleForTesting
+    public void removeStaleReferences(long id) {
+        // Known, accepted race: removeIf holds the Hashtable lock, but that does
+        // NOT exclude addDesire() (HTTP thread), which modifies a fetched list
+        // without a lock. If we (queue thread) empty and remove that list
+        // meanwhile, the manual move is lost. Low risk: the window is tiny, the
+        // item just falls back to automatic order (the user can repeat the move),
+        // stale IDs are ignored by the sorter, and a possible ArrayList exception
+        // is contained (logged by Jenkins for onLeft, error response for the
+        // move). No locking is added on purpose, to keep the queue path free of
+        // contention.
+        Long boxed = id;
+        moveDesires.values().removeIf(list -> { list.remove(boxed); return list.isEmpty(); });
+    }
+
+    /**
+     * Clear the {@link #moveDesires} table, effectively falling back
+     * to system default ordering of items by timestamps (almost -- the
+     * blocked and buildable items are intermixed here, and separated
+     * in system default code), or whatever other Queue sorting plugins
+     * say.
+     */
     @VisibleForTesting
     public void resetDesires() {
         moveDesires.clear();
@@ -133,8 +196,8 @@ public class SimpleQueueComparator implements Comparator<Queue.Item> {
      * Sorts the NotWaitingItem entries (BlockedItem and BuildableItem) within the given list
      * in place, using the comparator's desires. Items that are not NotWaitingItem (e.g.
      * WaitingItem) are left in their original position, with the sorted NotWaitingItems
-     * placed between the before/after groups.
-     * <p>
+     * placed between the before/after groups.<br/>
+     *
      * The sort order matches the widget display: lower priority at the top (start of list),
      * higher priority at the bottom (end of list). The comparator returns -1 for higher
      * priority, so we reverse the arguments to achieve the display order.

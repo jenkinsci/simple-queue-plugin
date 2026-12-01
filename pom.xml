@@ -9,7 +9,7 @@
   </parent>
   <groupId>io.jenkins.plugins</groupId>
   <artifactId>simple-queue</artifactId>
-  <version>1.4.15-SNAPSHOT</version>
+  <version>1.4.16-SNAPSHOT</version>
   <packaging>hpi</packaging>
   <name>Simple Queue Plugin</name>
   <description>Enables to change queue order by simple up &amp; down arrow buttons. UI Queue Sorter.</description>

@@ -73,3 +73,6 @@ https://github.com/otradovec/baka/blob/master/bakaText.pdf
 # License
 This plugin is published under the terms of the MIT license.
 For further information see LICENSE.txt
+
+# Docs and release
+If doscs changes, run `cd docs_src/ && mkdocs build &&  cd  .. && git rm -rf docs &&  mv  docs_src/site docs ;git add docs && git commit .` before `mvn release:prepare` and `mvn release:perform`
